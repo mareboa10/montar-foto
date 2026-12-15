@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Maré Boa: monte a foto</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f6f3ee; color: #13233a }
+  main { max-width: 1100px; margin: auto; padding: 16px; display: grid; gap: 20px; grid-template-columns: minmax(0, 460px) minmax(0, 1fr) }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr } }
+  h1 { font-size: 1.3rem; margin: 0 0 10px } h2 { font-size: .95rem; margin: 14px 0 6px }
+  canvas { cursor: grab; touch-action: none; width: 100%; height: auto; border-radius: 10px; background: #ddd }
+  .previa { position: sticky; top: 8px; align-self: start }
+  @media (max-width: 800px) { .previa { top: 0; z-index: 1; background: #f6f3ee; margin: 0 -16px; padding: 0 16px 6px; text-align: center }
+    .previa canvas { width: auto; max-width: 100%; max-height: 46vh } #baixar { margin-top: 4px; padding: 9px } }
+  .grupo { display: flex; flex-wrap: wrap; gap: 8px }
+  button { font: inherit; cursor: pointer; border: 2px solid transparent; border-radius: 8px; background: #fff; color: inherit; padding: 6px 10px }
+  button.img { padding: 0; overflow: hidden; width: 80px; font-size: .72rem }
+  button.img img { display: block; width: 100%; aspect-ratio: 4/5 }
+  button[aria-pressed=true] { border-color: #005dc1; box-shadow: 0 0 0 2px #005dc1 }
+  .cor { width: 36px; height: 36px; border-radius: 50%; border: 2px solid #999 }
+  .ajuste { display: flex; gap: 10px; align-items: center; margin-top: 6px; font-size: .85rem }
+  .ajuste input { flex: 1 }
+  #baixar { width: 100%; margin-top: 10px; padding: 12px; background: #005dc1; color: #fff; font-weight: 600 }
+  #baixar:disabled { opacity: .5 }
+</style>
+</head>
+<body>
+<main>
+  <div class="previa">
+    <canvas id="foto" width="1080" height="1350"></canvas>
+    <div class="ajuste">
+      <label for="zoom">Zoom</label><input id="zoom" type="range" min="0.75" max="1.6" step="0.01" value="1">
+      <button id="centro" type="button">Centralizar</button>
+    </div>
+    <div class="ajuste">
+      <label for="luz">Luz do lugar</label><input id="luz" type="range" min="0" max="1.5" step="0.05" value="1">
+    </div>
+    <button id="baixar" disabled>Baixar foto (1080 × 1350)</button>
+  </div>
+  <div>
+    <h1>Maré Boa: monte a foto</h1>
+    <h2>Estampa</h2><div class="grupo" id="estampa"></div>
+    <h2>Cor da camisa</h2><div class="grupo" id="cor"></div>
+    <h2>Modelo</h2><div class="grupo" id="modelo"></div>
+    <h2>Paisagem</h2><div class="grupo" id="fundo"></div>
+  </div>
+</main>
+<script src="dados.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const tela = $("foto"), ctx = tela.getContext("2d", { willReadFrequently: true });
+const W = tela.width, H = tela.height;
+const est = { estampa: DADOS.estampas[0].id, cor: DADOS.estampas[0].capa, modelo: "01", fundo: "01" };
+const cache = new Map();
+const carregar = src => cache.get(src) || cache.set(src, new Promise((ok, erro) => {
+  const i = new Image(); i.onload = () => ok(i); i.onerror = () => { cache.delete(src); erro(); }; i.src = src;
+})).get(src);
+
+const folha = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+// Desfoque barato (reduz e amplia): funciona em todos os navegadores.
+function borrar(img, fator) {
+  const p = folha(Math.round(W / fator), Math.round(H / fator)), g = folha(W, H);
+  p.getContext("2d").drawImage(img, 0, 0, p.width, p.height);
+  const c = g.getContext("2d", { willReadFrequently: true });
+  c.imageSmoothingQuality = "high"; c.drawImage(p, 0, 0, W, H);
+  return c.getImageData(0, 0, W, H).data;
+}
+
+const pos = { zoom: 1, x: 0, y: 0 };
+// A foto do modelo acaba no meio das coxas: a borda de baixo nunca pode subir para dentro do quadro.
+function limitar() {
+  pos.zoom = Math.min(1.6, Math.max(.75, pos.zoom));
+  const meioX = W * .6, minY = H * (1 - pos.zoom);
+  pos.x = Math.min(meioX, Math.max(-meioX, pos.x));
+  pos.y = Math.min(H * .4, Math.max(minY, pos.y));
+  $("zoom").value = pos.zoom;
+}
+// zoom ancorado no centro da base, para o modelo crescer a partir de baixo
+const desenharPessoa = (c, pessoa) =>
+  c.drawImage(pessoa, (W - W * pos.zoom) / 2 + pos.x, H - H * pos.zoom + pos.y, W * pos.zoom, H * pos.zoom);
+
+// ---------- luz do lugar ----------
+const SW = 270, SH = 338;  // grade reduzida onde o volume do corpo é calculado
+
+function borraGrade(v, r) {  // média móvel nas duas direções, 3 passadas (quase um gaussiano)
+  const t = new Float32Array(v.length);
+  for (let p = 0; p < 3; p++) {
+    for (const [de, para, n, m, passo, linha] of [[v, t, SW, SH, 1, SW], [t, v, SH, SW, SW, 1]]) {
+      for (let j = 0; j < m; j++) {
+        let soma = 0; const ini = j * linha;
+        const pega = i => i >= n ? (passo === SW ? de[ini + (n - 1) * passo] : 0) : i < 0 ? 0 : de[ini + i * passo];
+        for (let i = -r; i <= r; i++) soma += pega(i);
+        for (let i = 0; i < n; i++) { para[ini + i * passo] = soma / (2 * r + 1); soma += pega(i + r + 1) - pega(i - r); }
+      }
+    }
+  }
+  return v;
+}
+
+function reduzido(img) {
+  const c = folha(SW, SH).getContext("2d", { willReadFrequently: true });
+  c.drawImage(img, 0, 0, SW, SH);
+  return c.getImageData(0, 0, SW, SH).data;
+}
+
+// Trata a silhueta como um relevo: dela saem as "faces" viradas para o sol, a sombra e o contorno.
+function volume(camada, sol) {
+  const d = reduzido(camada), alfa = new Float32Array(SW * SH);
+  for (let i = 0; i < alfa.length; i++) alfa[i] = d[i * 4 + 3] / 255;
+  const largo = borraGrade(alfa.slice(), 11), fino = borraGrade(alfa.slice(), 1);
+  const lado = new Float32Array(SW * SH), rim = new Float32Array(SW * SH), vaza = new Float32Array(SW * SH);
+  const l = [sol.lado * .8, -.45, .5], nl = Math.hypot(...l);
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+    const i = y * SW + x;
+    const gx = largo[y * SW + Math.min(SW - 1, x + 2)] - largo[y * SW + Math.max(0, x - 2)];
+    const gy = largo[Math.min(SH - 1, y + 2) * SW + x] - largo[Math.max(0, y - 2) * SW + x];
+    let nx = -gx * 7, ny = -gy * 7; const nz = 1, n = Math.hypot(nx, ny, nz);
+    nx /= n; ny /= n;
+    lado[i] = (nx * l[0] + ny * l[1] + nz / n * l[2]) / nl - l[2] / nl;  // 0 = de frente
+    const borda = Math.min(1, Math.max(0, (1 - fino[i]) * 1.8));
+    rim[i] = borda * Math.max(0, nx * sol.lado * 1.6 - ny * .5);
+    vaza[i] = Math.min(.22, Math.max(0, 1 - fino[i]) * .45);
+  }
+  return { lado, rim, vaza };
+}
+
+function media(d, x0, y0, x1, y1) {
+  const s = [0, 0, 0]; let n = 0;
+  for (let y = y0 | 0; y < y1; y += 3) for (let x = x0 | 0; x < x1; x += 3, n++) {
+    const i = (y * SW + x) * 4; s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2];
+  }
+  return s.map(v => v / n);
+}
+const luma = c => .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
+
+function compor(fundo, pessoa, sol) {
+  const camada = folha(W, H), c = camada.getContext("2d", { willReadFrequently: true });
+  desenharPessoa(c, pessoa);
+  const d = c.getImageData(0, 0, W, H), p = d.data;
+  const forca = Number($("luz").value), dir = sol.forca * forca;
+  const { lado, rim, vaza } = volume(camada, sol);
+  const fundoPeq = reduzido(fundo), borrado = borrar(fundo, 14);
+
+  // cores do lugar, medidas em volta de onde o modelo está agora
+  const cx = (W / 2 + pos.x) / W * SW, meia = SW * .32 * pos.zoom;
+  const x0 = Math.max(0, Math.min(SW - 20, cx - meia)), x1 = Math.min(SW, Math.max(20, cx + meia));
+  const ambiente = media(fundoPeq, x0, SH * .15, x1, SH * .85), chao = media(fundoPeq, x0, SH * .75, x1, SH);
+  const tom = (cor, peso) => cor.map(v => 1 + peso * (v / Math.max(1, luma(cor)) - 1));
+  const geral = tom(ambiente, .38 * forca), reflexo = tom(chao, .45 * forca);
+  const expo = 1 + (Math.min(1.08, Math.max(.8, Math.pow(luma(ambiente) / 165, .45))) - 1) * forca;
+  const quente = tom(sol.cor, .6), preto = ambiente.map(v => v * .09 * forca);
+
+  const bx = SW / W, by = SH / H, centro = W / 2 + pos.x, raio = W * .3 * pos.zoom;
+  for (let y = 0, i = 0; y < H; y++) {
+    const gy = Math.min(SH - 1.001, y * by), y0 = gy | 0, fy = gy - y0;
+    const embaixo = Math.max(0, (y / H - .45) / .55);
+    for (let x = 0; x < W; x++, i += 4) {
+      if (!p[i + 3]) continue;
+      const gx = Math.min(SW - 1.001, x * bx), x0i = gx | 0, fx = gx - x0i, j = y0 * SW + x0i;
+      const amostra = a => (a[j] * (1 - fx) + a[j + 1] * fx) * (1 - fy) + (a[j + SW] * (1 - fx) + a[j + SW + 1] * fx) * fy;
+      const face = amostra(lado) + sol.lado * .4 * Math.max(-1, Math.min(1, (x - centro) / raio));
+      const sombra = Math.max(0, -face) * dir * .9, sol_ = Math.max(0, face) * dir * .45;
+      const brilho = amostra(rim) * dir * .3, v = amostra(vaza) * forca;
+      for (let k = 0; k < 3; k++) {
+        let val = p[i + k] * expo * geral[k] * (1 + embaixo * (reflexo[k] - 1));
+        val *= 1 - sombra * (k === 2 ? .7 : 1);            // sombra um pouco mais fria
+        val *= 1 + sol_ * quente[k];                        // lado do sol, na cor da luz
+        val = preto[k] + val * (1 - preto[k] / 255);        // pretos com a névoa do lugar
+        val += (255 - val) * Math.min(1, brilho) * sol.cor[k] / 255;  // contorno aceso
+        p[i + k] = val * (1 - v) + borrado[i + k] * v;      // fundo vazando na borda
+      }
+    }
+  }
+  c.putImageData(d, 0, 0);
+  ctx.drawImage(fundo, 0, 0, W, H);
+  ctx.drawImage(camada, 0, 0);
+  const t = ctx.getImageData(0, 0, W, H), q = t.data;
+  let s = 7;  // grão fixo: a mesma escolha gera sempre a mesma foto
+  for (let i = 0; i < q.length; i += 4) {
+    s = (s * 16807) % 2147483647;
+    const g = (s % 9) - 4;
+    q[i] += g; q[i + 1] += g; q[i + 2] += g;
+  }
+  ctx.putImageData(t, 0, 0);
+}
+
+let pedido = 0, atual = null;
+async function desenhar() {
+  const meu = ++pedido;
+  $("baixar").disabled = true;
+  try {
+    const [f, p] = await Promise.all([carregar(`img/f/${est.fundo}.jpg`),
+      carregar(`img/p/${est.modelo}-${est.estampa}-${est.cor}.webp?v=6`)]);
+    if (meu !== pedido) return;
+    atual = { f, p, sol: DADOS.fundos.find(x => x.id === est.fundo).sol };
+    compor(f, p, atual.sol);
+    $("baixar").disabled = false;
+  } catch {
+    if (meu !== pedido) return;
+    ctx.clearRect(0, 0, W, H); ctx.font = "40px system-ui"; ctx.fillText("Não foi possível carregar a imagem.", 40, 80);
+  }
+}
+
+function botoes(chave, itens) {
+  $(chave).replaceChildren(...itens.map(item => {
+    const b = document.createElement("button");
+    b.setAttribute("aria-pressed", est[chave] === item.id);
+    b.title = item.nome;
+    if (item.mini) { b.className = "img"; const i = new Image(); i.src = item.mini; i.alt = item.nome; i.loading = "lazy"; b.append(i, item.nome); }
+    else if (item.hex) { b.className = "cor"; b.style.background = item.hex; b.setAttribute("aria-label", item.nome); }
+    else b.textContent = item.nome;
+    b.onclick = () => {
+      est[chave] = item.id;
+      if (chave === "estampa") est.cor = item.capa;
+      montar(); desenhar();
+    };
+    return b;
+  }));
+}
+
+function montar() {
+  const e = DADOS.estampas.find(x => x.id === est.estampa);
+  botoes("estampa", DADOS.estampas);
+  botoes("cor", e.cores.map(id => ({ id, ...DADOS.cores[id] })));
+  botoes("modelo", DADOS.modelos.map(id => ({ id, nome: id, mini: `img/m/${id}.jpg` })));
+  botoes("fundo", DADOS.fundos.map(f => ({ id: f.id, nome: f.nome, mini: `img/f/${f.id}-mini.jpg` })));
+}
+
+// Enquanto arrasta, desenho simples (rápido); ao soltar, a composição completa.
+let espera;
+function mover() {
+  limitar();
+  if (!atual) return;
+  ctx.drawImage(atual.f, 0, 0, W, H); desenharPessoa(ctx, atual.p);
+  clearTimeout(espera);
+  espera = setTimeout(() => dedos.size ? mover() : compor(atual.f, atual.p, atual.sol), 180);
+}
+const dedos = new Map();
+const distancia = () => { const [a, b] = [...dedos.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+tela.onpointerdown = e => { tela.setPointerCapture(e.pointerId); dedos.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
+tela.onpointerup = tela.onpointercancel = e => dedos.delete(e.pointerId);
+tela.onpointermove = e => {
+  const antes = dedos.get(e.pointerId);
+  if (!antes) return;
+  const escala = W / tela.getBoundingClientRect().width;
+  const d0 = dedos.size === 2 ? distancia() : 0;
+  dedos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (dedos.size === 1) { pos.x += (e.clientX - antes.x) * escala; pos.y += (e.clientY - antes.y) * escala; }
+  else if (d0) pos.zoom *= distancia() / d0;
+  mover();
+};
+tela.addEventListener("wheel", e => { e.preventDefault(); pos.zoom *= e.deltaY < 0 ? 1.04 : 1 / 1.04; mover(); }, { passive: false });
+$("zoom").oninput = e => { pos.zoom = Number(e.target.value); mover(); };
+$("luz").oninput = () => mover();
+$("centro").onclick = () => { Object.assign(pos, { zoom: 1, x: 0, y: 0 }); mover(); };
+
+$("baixar").onclick = () => (clearTimeout(espera), atual && compor(atual.f, atual.p, atual.sol), tela).toBlob(blob => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `mare-boa-${est.estampa}-${est.cor}-m${est.modelo}-p${est.fundo}.jpg`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}, "image/jpeg", .95);
+
+montar(); desenhar();
+</script>
+</body>
+</html>
