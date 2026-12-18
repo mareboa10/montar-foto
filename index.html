@@ -156,7 +156,7 @@ function iluminar(fundo, img, p, sol, fundoPeq, borrado) {
   const ambiente = media(fundoPeq, x0, SH * .15, x1, SH * .85), chao = media(fundoPeq, x0, SH * .75, x1, SH);
   const tom = (cor, peso) => cor.map(v => 1 + peso * (v / Math.max(1, luma(cor)) - 1));
   const geral = tom(ambiente, .38 * forca), reflexo = tom(chao, .45 * forca);
-  const expo = 1 + (Math.min(1.08, Math.max(.8, Math.pow(luma(ambiente) / 165, .45))) - 1) * forca;
+  const expo = 1 + (Math.min(1.08, Math.max(.6, Math.pow(luma(ambiente) / 165, .45))) - 1) * forca;
   const quente = tom(sol.cor, .6), preto = ambiente.map(v => v * .09 * forca);
 
   const bx = SW / W, by = SH / H, centro = W / 2 + p.x, raio = W * .3 * p.zoom;
@@ -204,7 +204,7 @@ async function desenhar() {
   $("baixar").disabled = true;
   try {
     const [f, ...imgs] = await Promise.all([carregar(`img/f/${est.fundo}.jpg`),
-      ...pessoas.map(p => carregar(`img/p/${p.modelo}-${p.estampa}-${p.cor}.webp?v=6`))]);
+      ...pessoas.map(p => carregar(`img/p/${p.modelo}-${p.estampa}-${p.cor}.webp?v=7`))]);
     if (meu !== pedido) return;
     atual = { f, sol: DADOS.fundos.find(x => x.id === est.fundo).sol, lista: pessoas.map((p, i) => ({ p, img: imgs[i] })) };
     compor(atual);
