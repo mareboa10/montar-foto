@@ -19,6 +19,11 @@
   button.img { padding: 0; overflow: hidden; width: 80px; font-size: .72rem }
   button.img img { display: block; width: 100%; aspect-ratio: 4/5 }
   button[aria-pressed=true] { border-color: #005dc1; box-shadow: 0 0 0 2px #005dc1 }
+  button.img.quad img { aspect-ratio: 1/1 }
+  .filtros { display: grid; gap: 6px; margin-bottom: 8px }
+  .filtros button { padding: 4px 10px; font-size: .8rem }
+  .filtros .cor { width: 26px; height: 26px; padding: 0 }
+  .vazio { font-size: .85rem; color: #667 }
   .cor { width: 36px; height: 36px; border-radius: 50%; border: 2px solid #999 }
   .abas { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap }
   .abas button { padding: 5px 10px; font-size: .85rem }
@@ -46,7 +51,9 @@
   <div>
     <h1>Maré Boa: monte a foto</h1>
     <h2 id="titulo-pessoa">Modelo 1</h2>
-    <h2>Estampa</h2><div class="grupo" id="estampa"></div>
+    <h2>Estampa</h2>
+    <div class="filtros"><div class="grupo" id="f-colecao"></div><div class="grupo" id="f-cor"></div></div>
+    <div class="grupo" id="estampa"></div>
     <h2>Cor da camisa</h2><div class="grupo" id="cor"></div>
     <h2>Modelo</h2><div class="grupo" id="modelo"></div>
     <h2>Paisagem</h2><div class="grupo" id="fundo"></div>
@@ -57,6 +64,7 @@
 const $ = id => document.getElementById(id);
 const tela = $("foto"), ctx = tela.getContext("2d", { willReadFrequently: true });
 const W = tela.width, H = tela.height;
+const filtro = { colecao: "", cor: "" };  // filtros da lista de estampas
 const est = { fundo: "01" };  // a paisagem vale para a foto toda
 const nova = (modelo, estampa, cor) => ({ modelo, estampa, cor, zoom: 1, x: 0, y: 0, luz: 1 });
 const pessoas = [nova("01", DADOS.estampas[0].id, DADOS.estampas[0].capa)];
@@ -220,7 +228,8 @@ function botoes(id, itens, escolhido, ao) {
     const b = document.createElement("button");
     b.setAttribute("aria-pressed", escolhido === item.id);
     b.title = item.nome;
-    if (item.mini) { b.className = "img"; const i = new Image(); i.src = item.mini; i.alt = item.nome; i.loading = "lazy"; b.append(i, item.nome); }
+    if (item.mini && item.quad) { b.className = "img quad"; b.title = item.nome; b.setAttribute("aria-label", item.nome); const i = new Image(); i.src = item.mini; i.alt = item.nome; i.loading = "lazy"; b.append(i); }
+    else if (item.mini) { b.className = "img"; const i = new Image(); i.src = item.mini; i.alt = item.nome; i.loading = "lazy"; b.append(i, item.nome); }
     else if (item.hex) { b.className = "cor"; b.style.background = item.hex; b.setAttribute("aria-label", item.nome); }
     else b.textContent = item.nome;
     b.onclick = () => ao(item);
@@ -239,7 +248,14 @@ function montar() {
   } else {
     const b = document.createElement("button"); b.className = "extra"; b.textContent = "Remover modelo 2"; b.onclick = remover; $("abas").append(b);
   }
-  botoes("estampa", DADOS.estampas, p.estampa, it => { p.estampa = it.id; p.cor = it.capa; montar(); desenhar(); });
+  const unicas = (lista) => [...new Set(lista)];
+  const todasCores = unicas(DADOS.estampas.flatMap(x => x.cores));
+  botoes("f-colecao", [{ id: "", nome: "Todas as coleções" }, ...DADOS.colecoes.map(c => ({ id: c, nome: c }))], filtro.colecao, it => { filtro.colecao = it.id; montar(); });
+  botoes("f-cor", [{ id: "", nome: "Todas as cores" }, ...todasCores.map(id => ({ id, ...DADOS.cores[id] }))], filtro.cor, it => { filtro.cor = it.id; montar(); });
+  const lista = DADOS.estampas.filter(x => ((!filtro.colecao || x.colecao === filtro.colecao) && (!filtro.cor || x.cores.includes(filtro.cor))));
+  $("estampa").classList.toggle("vazio", !lista.length);
+  if (!lista.length) { $("estampa").textContent = "Nenhuma estampa com esses filtros."; } else
+  botoes("estampa", lista.map(x => ({ ...x, quad: true })), p.estampa, it => { p.estampa = it.id; p.cor = filtro.cor && it.cores.includes(filtro.cor) ? filtro.cor : it.capa; montar(); desenhar(); });
   botoes("cor", e.cores.map(id => ({ id, ...DADOS.cores[id] })), p.cor, it => { p.cor = it.id; montar(); desenhar(); });
   botoes("modelo", DADOS.modelos.map(id => ({ id, nome: id, mini: `img/m/${id}.jpg` })), p.modelo, it => { p.modelo = it.id; montar(); desenhar(); });
   botoes("fundo", DADOS.fundos.map(f => ({ id: f.id, nome: f.nome, mini: `img/f/${f.id}-mini.jpg` })), est.fundo, it => { est.fundo = it.id; montar(); desenhar(); });
